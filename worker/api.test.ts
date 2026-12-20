@@ -24,7 +24,7 @@ async function request(
   });
   return { status: response.status, data: await response.json() };
 }
-test('public rankings accept a display name only after scoring, group names across devices, and preserve run ownership', async () => {
+test('public rankings use generated aliases and preserve run ownership and old retry payloads', async () => {
   const nameA = `確認A_${nonce}`,
     nameB = `確認B_${nonce}`;
   const initial = await request('/rankings?mode=fast');
@@ -61,10 +61,6 @@ test('public rankings accept a display name only after scoring, group names acro
     400
   );
   assert.equal(
-    (await request(`/runs/${run.data.id}/submit`, { actions: [{ type: 'finish' }] }, a.data.token)).status,
-    400
-  );
-  assert.equal(
     (
       await request(
         `/runs/${run.data.id}/submit`,
@@ -93,15 +89,17 @@ test('public rankings accept a display name only after scoring, group names acro
     ).status,
     400
   );
-  assert.equal((await request(`/runs/${runB.data.id}/submit`, finish, b.data.token)).status, 200);
+  const anonymousFinish = { actions: finish.actions };
+  assert.equal((await request(`/runs/${runB.data.id}/submit`, anonymousFinish, b.data.token)).status, 200);
+  assert.equal((await request(`/runs/${runB.data.id}/submit`, anonymousFinish, b.data.token)).status, 200);
   const ranks = await request('/rankings?mode=fast');
-  assert.equal(
-    ranks.data.totalPlayers,
-    initial.data.totalPlayers + 1,
-    'the same display name counts once across devices'
-  );
-  const rowA = ranks.data.players.find((r: { display_name: string }) => r.display_name === nameA);
-  assert.equal(rowA.attempts, 2);
+  assert.equal(ranks.data.totalPlayers, initial.data.totalPlayers + 2, 'two devices have independent identities');
+  const rowA = ranks.data.players.find((r: { run_id: string }) => r.run_id === run.data.id);
+  const rowB = ranks.data.players.find((r: { run_id: string }) => r.run_id === runB.data.id);
+  assert.match(rowA.display_name, /^プレイヤー [A-F0-9]{12}$/);
+  assert.notEqual(rowA.display_name, rowB.display_name);
+  assert.equal(rowA.attempts, 1);
+  assert.ok(!JSON.stringify(ranks.data).includes(nameA));
   assert.equal(rowA.assessment.population, ranks.data.totalPlayers);
   assert.equal(rowA.assessment.policy, '95-and-top10-v1');
   assert.ok(!JSON.stringify(ranks.data).includes(a.data.token));
@@ -131,17 +129,16 @@ test('public rankings accept a display name only after scoring, group names acro
   assert.ok(paid.data.result.business.revenue > 0);
   const final = await request('/rankings?mode=fast&metric=business');
   assert.equal(final.data.totalPlayers, initial.data.totalPlayers + 2);
-  assert.equal(
-    final.data.players.find((r: { display_name: string }) => r.display_name === nameB).business_score,
-    paid.data.result.business.score
-  );
-  assert.equal(
-    final.data.players.find((r: { display_name: string }) => r.display_name === nameA).score,
-    0,
-    'a new name on a shared device must not rename previous scores'
-  );
-  const profileA = await request(`/profile?name=${encodeURIComponent(nameA)}`);
+  const best = final.data.players.find((r: { run_id: string }) => r.run_id === paidRun.data.id);
+  assert.equal(best.business_score, paid.data.result.business.score);
+  assert.equal(best.display_name, rowA.display_name);
+  assert.equal(best.attempts, 2);
+  assert.equal(detail.data.displayName, rowA.display_name);
+  assert.ok(!JSON.stringify(detail.data).includes(nameB));
+  assert.equal((await request(`/profile?name=${encodeURIComponent(nameA)}`)).status, 410);
+  const profileA = await request('/me', undefined, a.data.token);
   assert.equal(profileA.status, 200);
+  assert.deepEqual(profileA.data.participantIds, [rowA.player_id]);
   assert.equal(profileA.data.stats.find((s: { mode: string }) => s.mode === 'fast').attempts, 2);
   assert.equal((await request(`/runs/${paidRun.data.id}/grade`)).status, 401);
   assert.equal((await request(`/runs/${paidRun.data.id}/grade`, undefined, b.data.token)).status, 404);

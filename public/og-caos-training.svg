@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <title>CaOS — コーヒーの現場を、ゲームで練習。</title>
-  <desc>マスターシート練習ゲーム。注文の割り当てと抽出を練習し、注文ごとのふり返りで上達。ぶっちー・しょーんなど5つのモード。</desc>
+  <desc>マスターシート練習ゲーム。注文の割り当てと抽出を練習し、注文ごとのふり返りで上達。「初日・午前営業」「2日目・閉店前」など5つのモード。</desc>
   <rect width="1200" height="630" fill="#efe8d5"/>
   <rect x="0" y="0" width="1200" height="12" fill="#315b49"/>
   <g font-family="'Hiragino Sans','Noto Sans CJK JP',sans-serif" fill="#30271f">
@@ -17,8 +17,8 @@
 
     <rect x="64" y="474" width="230" height="56" rx="6" fill="#e3bd64" stroke="#503528" stroke-width="2"/>
     <text x="179" y="510" text-anchor="middle" font-size="23" font-weight="800">5つのゲームモード</text>
-    <rect x="308" y="474" width="294" height="56" rx="6" fill="#fffaf0" stroke="#a89a81" stroke-width="2"/>
-    <text x="455" y="510" text-anchor="middle" font-size="23" font-weight="700">ぶっちー / しょーん</text>
+    <rect x="308" y="474" width="380" height="56" rx="6" fill="#fffaf0" stroke="#a89a81" stroke-width="2"/>
+    <text x="498" y="510" text-anchor="middle" font-size="23" font-weight="700">初日・午前営業 / 2日目・閉店前</text>
 
     <rect x="756" y="157" width="382" height="376" rx="12" fill="#d3c5aa"/>
     <rect x="748" y="149" width="382" height="376" rx="12" fill="#fffaf0" stroke="#a89a81" stroke-width="2"/>

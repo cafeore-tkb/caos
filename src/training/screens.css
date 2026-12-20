@@ -430,7 +430,6 @@
   }
 }
 
-/* Keep the player name usable when the start button fills its column. */
 .training-setup-screen .training-start-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

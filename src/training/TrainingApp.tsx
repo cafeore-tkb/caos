@@ -35,16 +35,7 @@ import type { GradeAssessment } from './grades';
 import { itemAbbr, needsBrew, seniorOnly } from './master';
 import { RankingView } from './RankingView';
 import { randomScenario } from './randomScenario';
-import {
-  beginNamedRun,
-  type DeviceSession,
-  publishRun,
-  type RankedRun,
-  rankingApi,
-  readDisplayName,
-  readSession,
-  storeDisplayName,
-} from './rankingClient';
+import { beginRun, type DeviceSession, publishRun, type RankedRun, rankingApi, readSession } from './rankingClient';
 import { appendReplay } from './replay';
 import { type PublicationStatus, ScorePublisher } from './ScorePublisher';
 import { ScoreReview } from './ScoreReview';
@@ -77,8 +68,6 @@ export default function TrainingApp() {
   const [completed, setCompleted] = useState(readCourse);
   const [storageError, setStorageError] = useState('');
   const [session, setSession] = useState(readSession);
-  const [playerName, setPlayerName] = useState(readDisplayName);
-  const [runPlayerName, setRunPlayerName] = useState('');
   const [publication, setPublication] = useState<PublicationStatus | null>(null);
   const publishing = useRef(new Set<string>());
   type Finished = {
@@ -86,7 +75,6 @@ export default function TrainingApp() {
     actions: GameAction[];
     run: RankedRun | null;
     session: DeviceSession | null;
-    displayName: string;
   };
   const finished = useRef<Finished | null>(null);
   const [rankedRun, setRankedRun] = useState<RankedRun | null>(null);
@@ -118,11 +106,11 @@ export default function TrainingApp() {
   }, [mode]);
   const publishScore = async (record: Finished | null) => {
     if (!record?.run || !record.session || publishing.current.has(record.run.id)) return;
-    const { entry, actions, run, session: owner, displayName } = record;
+    const { entry, actions, run, session: owner } = record;
     publishing.current.add(run.id);
     if (finished.current === record) setPublication({ status: 'sending' });
     try {
-      await publishRun(owner, run.id, actions, displayName);
+      await publishRun(owner, run.id, actions);
       if (finished.current === record) setPublication({ status: 'sent' });
       try {
         const { assessment } = await rankingApi<{ assessment: GradeAssessment }>(`/runs/${run.id}/grade`, owner);
@@ -146,15 +134,11 @@ export default function TrainingApp() {
     const saved = persistResult(entry);
     setHistory(saved.entries);
     setStorageError(saved.saved ? '' : '保存できません。結果JSONを保存してください。');
-    const record = { entry, actions, run: rankedRun, session, displayName: runPlayerName };
+    const record = { entry, actions, run: rankedRun, session };
     finished.current = record;
     if (record.run) void publishScore(record);
   };
   const startPlaying = async () => {
-    if (!playerName.trim()) {
-      setError('プレイヤー名を入力してください');
-      return;
-    }
     setStarting(true);
     setPublication(null);
     setError('');
@@ -162,15 +146,12 @@ export default function TrainingApp() {
     finished.current = null;
     try {
       if (!customScenario) {
-        const { run, session: currentSession, displayName } = await beginNamedRun(mode, session, playerName);
-        setRunPlayerName(displayName);
+        const { run, session: currentSession } = await beginRun(mode, session);
         setSession(currentSession);
         setRankedRun(run);
         setScenario(run.scenario);
       } else {
         setRankedRun(null);
-        setRunPlayerName(playerName.trim());
-        storeDisplayName(playerName.trim());
         const seed = crypto.getRandomValues(new Uint32Array(1))[0];
         setLocalSeed(seed);
         if (scenario && !customScenario) setScenario(randomScenario(scenario, seed));
@@ -217,7 +198,6 @@ export default function TrainingApp() {
         onFinish={saveResult}
         seed={rankedRun?.seed ?? localSeed}
         sharingStatus={sharingStatus}
-        playerName={runPlayerName}
         publication={publication}
         onPublish={rankedRun ? () => publishScore(finished.current) : undefined}
         assessment={rankedRun ? assessments[rankedRun.id] : null}
@@ -516,11 +496,6 @@ export default function TrainingApp() {
                 : 'これから届く注文も採点に含みます。時間を最後まで使い、全注文を仕上げましょう。'}
             </p>
             <ScoreRules />
-            <p>
-              {customScenario
-                ? '持込JSONは、この端末に記録します。'
-                : 'プレイヤー名を入力して開始。終了後はランキングへ自動掲載。'}
-            </p>
           </section>
         </div>
         {error && scenario && !starting && (
@@ -528,10 +503,7 @@ export default function TrainingApp() {
             type="button"
             className="training-secondary"
             onClick={() => {
-              if (!playerName.trim()) return;
               setRankedRun(null);
-              setRunPlayerName(playerName.trim());
-              storeDisplayName(playerName.trim());
               setPublication(null);
               const seed = crypto.getRandomValues(new Uint32Array(1))[0];
               setLocalSeed(seed);
@@ -544,23 +516,15 @@ export default function TrainingApp() {
           </button>
         )}
         <footer className="training-start-row training-actionbar" aria-label="ゲームの開始">
-          <label className="training-player-name">
-            プレイヤー名
-            <input
-              aria-label="プレイヤー名"
-              autoComplete="nickname"
-              maxLength={30}
-              placeholder="ランキングに載る名前"
-              value={playerName}
-              onChange={(event) => setPlayerName(event.target.value)}
-              disabled={starting}
-            />
-            <small>{customScenario ? '持込JSONは端末のみ' : '終了後にランキングへ自動掲載'}</small>
-          </label>
+          <p>
+            {customScenario
+              ? '持込JSONは、この端末に記録します。'
+              : '終了後は、自動で付いた表示名でランキングに掲載されます。'}
+          </p>
           <button
             type="button"
             className="training-primary"
-            disabled={loading || !scenario || starting || !playerName.trim()}
+            disabled={loading || !scenario || starting}
             onClick={() => void startPlaying()}
           >
             <Play size={18} />
@@ -584,7 +548,6 @@ function GameSession({
   storageError,
   seed,
   sharingStatus,
-  playerName = '',
   publication,
   onPublish,
   assessment,
@@ -595,7 +558,6 @@ function GameSession({
   onFinish: (state: GameState, actions: GameAction[]) => void;
   seed?: number;
   sharingStatus?: string;
-  playerName?: string;
   publication?: PublicationStatus | null;
   onPublish?: () => Promise<void>;
   assessment?: GradeAssessment | null;
@@ -765,7 +727,7 @@ function GameSession({
                 担当を決めた時点の完了見込みで採点しています。まだ終わっていないカップの売上と抽出時間、淹れ直しの結果も見込みです。
               </p>
             )}
-            {onPublish && <ScorePublisher name={playerName} publication={publication} onRetry={onPublish} />}
+            {onPublish && <ScorePublisher publication={publication} onRetry={onPublish} />}
             <div className="training-result-grid">
               {result.categories.map((category) => (
                 <section className="training-panel" key={category.label}>

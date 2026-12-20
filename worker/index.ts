@@ -25,6 +25,8 @@ const scenarios = {
 const modeSchema = z.enum(['fast', 'middle', 'full', 'butchi', 'shawn']);
 const displayNameSchema = z.string().trim().min(1, '表示名を入力してください').max(30, '表示名は30文字まで');
 type Player = { id: string; display_name: string };
+const publicName = (participantId: string) =>
+  `プレイヤー ${participantId.replaceAll('-', '').slice(0, 12).toUpperCase()}`;
 type Run = {
   id: string;
   player_id: string;
@@ -97,7 +99,8 @@ async function issueSession(env: Env, player: Player) {
 async function route(request: Request, env: Env) {
   const url = new URL(request.url),
     path = url.pathname;
-  if (path === '/health' && request.method === 'GET') return reply({ status: 'ok', rulesVersion: SCORING_VERSION });
+  if (path === '/health' && request.method === 'GET')
+    return reply({ status: 'ok', rulesVersion: SCORING_VERSION, rankingPrivacy: 'generated-alias-v1' });
   if (path === '/session' && request.method === 'POST') {
     await rateLimit(env, `device:${await digest(request.headers.get('CF-Connecting-IP') ?? 'local')}`, 120, 3600000);
     z.object({})
@@ -111,26 +114,7 @@ async function route(request: Request, env: Env) {
       .run();
     return issueSession(env, { id, display_name: '' });
   }
-  if (path === '/profile' && request.method === 'GET') {
-    const displayName = displayNameSchema.parse(url.searchParams.get('name'));
-    const results =
-      await env.DB.prepare(`SELECT r.mode,MAX(r.score) AS best,MAX(r.business_score) AS business_best,COUNT(*) AS attempts,SUM(r.passed) AS passed,
-      (SELECT b.rules_version FROM runs b WHERE b.participant_id=r.participant_id AND b.mode=r.mode AND b.completed_at IS NOT NULL ORDER BY b.score DESC,b.completed_at DESC,b.id LIMIT 1) AS bestRulesVersion,
-      (SELECT b.rules_version FROM runs b WHERE b.participant_id=r.participant_id AND b.mode=r.mode AND b.completed_at IS NOT NULL ORDER BY b.business_score DESC,b.completed_at DESC,b.id LIMIT 1) AS bestBusinessRulesVersion
-      FROM runs r JOIN participants p ON p.id=r.participant_id WHERE p.display_name=? AND r.completed_at IS NOT NULL GROUP BY r.mode`)
-        .bind(displayName)
-        .all();
-    const stats = await Promise.all(
-      results.results.map(async (row) => ({
-        ...row,
-        assessment: assessGrade(
-          Number(row.best),
-          await gradeCohort(env, row.mode as GameMode, String(row.bestRulesVersion))
-        ),
-      }))
-    );
-    return reply({ displayName, stats });
-  }
+  if (path === '/profile' && request.method === 'GET') throw new ApiError(410, '名前での検索は終了しました');
   if (path === '/rankings' && request.method === 'GET') {
     const mode = modeSchema.parse(url.searchParams.get('mode') ?? 'fast');
     const offset = z.coerce
@@ -168,11 +152,11 @@ async function route(request: Request, env: Env) {
             .parse(requestedVersion);
 
     const query = `WITH attempts AS (
-      SELECT r.*,p.display_name,COUNT(*) OVER(PARTITION BY r.rules_version,r.participant_id) AS attempts,
+      SELECT r.*,COUNT(*) OVER(PARTITION BY r.rules_version,r.participant_id) AS attempts,
         ROW_NUMBER() OVER(PARTITION BY r.rules_version,r.participant_id ORDER BY ${column} DESC,score DESC,done DESC,quality DESC,elapsed_sec ASC,completed_at ASC,r.id ASC) AS best
-      FROM runs r JOIN participants p ON p.id=r.participant_id WHERE mode=? AND (?='all' OR rules_version=?) AND completed_at IS NOT NULL
+      FROM runs r WHERE participant_id IS NOT NULL AND mode=? AND (?='all' OR rules_version=?) AND completed_at IS NOT NULL
     ), ranked AS (
-      SELECT id AS run_id,rules_version AS rulesVersion,participant_id AS player_id,display_name,score,business_score,revenue,done,total,quality,elapsed_sec,passed,completed_at,attempts,
+      SELECT id AS run_id,rules_version AS rulesVersion,participant_id AS player_id,score,business_score,revenue,done,total,quality,elapsed_sec,passed,completed_at,attempts,
         RANK() OVER(PARTITION BY rules_version ORDER BY ${column} DESC) AS rank FROM attempts WHERE best=1
     ) SELECT * FROM ranked ORDER BY CASE WHEN rulesVersion=? THEN 0 ELSE 1 END,rulesVersion DESC,${column} DESC,score DESC,done DESC,quality DESC,elapsed_sec ASC,completed_at ASC,player_id ASC LIMIT 100 OFFSET ?`;
     const ranks = await env.DB.prepare(query).bind(mode, rulesVersion, rulesVersion, SCORING_VERSION, offset).all();
@@ -183,12 +167,6 @@ async function route(request: Request, env: Env) {
         )
       )
     );
-    const name = url.searchParams.get('name');
-    const viewer = name
-      ? await env.DB.prepare('SELECT id FROM participants WHERE display_name=?')
-          .bind(displayNameSchema.parse(name))
-          .first<{ id: string }>()
-      : null;
     return reply({
       mode,
       metric,
@@ -198,25 +176,25 @@ async function route(request: Request, env: Env) {
       showingPreviousRules: requestedVersion === null && rulesVersion !== SCORING_VERSION,
       players: ranks.results.map((row) => ({
         ...row,
+        display_name: publicName(String(row.player_id)),
         assessment: assessGrade(Number(row.score), cohorts.get(String(row.rulesVersion)) ?? []),
       })),
       totalPlayers: [...cohorts.values()].reduce(
         (sum, cohort) => sum + cohort.reduce((count, group) => count + group.count, 0),
         0
       ),
-      viewerId: viewer?.id ?? '',
       offset,
     });
   }
   const publicResult = path.match(/^\/results\/([a-f0-9-]{36})$/);
   if (publicResult && request.method === 'GET') {
     const row = await env.DB.prepare(
-      `SELECT r.*,p.display_name FROM runs r JOIN participants p ON p.id=r.participant_id WHERE r.id=? AND r.completed_at IS NOT NULL`
+      `SELECT * FROM runs WHERE id=? AND participant_id IS NOT NULL AND completed_at IS NOT NULL`
     )
       .bind(publicResult[1])
       .first<
         Run & {
-          display_name: string;
+          participant_id: string;
           score: number;
           business_score: number;
           done: number;
@@ -242,7 +220,7 @@ async function route(request: Request, env: Env) {
         ? summarizeConditions(startGame(randomScenario(scenarios[row.mode], row.seed), row.seed), 'draw')
         : null);
     return reply({
-      displayName: row.display_name,
+      displayName: publicName(row.participant_id),
       mode: row.mode,
       rulesVersion: row.rules_version,
       completedAt: row.completed_at,
@@ -269,7 +247,9 @@ async function route(request: Request, env: Env) {
   }
   if (path === '/me' && request.method === 'GET') {
     const results = await env.DB.prepare(
-      `SELECT r.mode,MAX(r.score) AS best,MAX(r.business_score) AS business_best,COUNT(*) AS attempts,SUM(r.passed) AS passed, (SELECT b.rules_version FROM runs b WHERE b.player_id=r.player_id AND b.mode=r.mode AND b.completed_at IS NOT NULL ORDER BY b.score DESC,b.completed_at DESC,b.id LIMIT 1) AS bestRulesVersion FROM runs r WHERE r.player_id=? AND r.completed_at IS NOT NULL GROUP BY r.mode`
+      `SELECT r.mode,MAX(r.score) AS best,MAX(r.business_score) AS business_best,COUNT(*) AS attempts,SUM(r.passed) AS passed, (SELECT b.rules_version FROM runs b WHERE b.player_id=r.player_id AND b.mode=r.mode AND b.completed_at IS NOT NULL ORDER BY b.score DESC,b.completed_at DESC,b.id LIMIT 1) AS bestRulesVersion,
+      (SELECT b.rules_version FROM runs b WHERE b.player_id=r.player_id AND b.mode=r.mode AND b.completed_at IS NOT NULL ORDER BY b.business_score DESC,b.completed_at DESC,b.id LIMIT 1) AS bestBusinessRulesVersion
+      FROM runs r WHERE r.player_id=? AND r.completed_at IS NOT NULL GROUP BY r.mode`
     )
       .bind(player.id)
       .all();
@@ -282,7 +262,12 @@ async function route(request: Request, env: Env) {
         ),
       }))
     );
-    return reply({ player: { id: player.id }, stats });
+    const owned = await env.DB.prepare(
+      'SELECT DISTINCT participant_id FROM runs WHERE player_id=? AND completed_at IS NOT NULL AND participant_id IS NOT NULL'
+    )
+      .bind(player.id)
+      .all<{ participant_id: string }>();
+    return reply({ player: { id: player.id }, stats, participantIds: owned.results.map((row) => row.participant_id) });
   }
   if (path === '/runs' && request.method === 'POST') {
     await rateLimit(env, `start:${player.id}`, 30, 3600000);
@@ -320,7 +305,8 @@ async function route(request: Request, env: Env) {
       .object({ actions: z.unknown(), displayName: displayNameSchema.optional() })
       .strict()
       .parse(await body(request));
-    const displayName = displayNameSchema.parse(enteredName ?? player.display_name);
+    // Older queued submissions may still include a name in their idempotency key.
+    const displayName = enteredName ?? (player.display_name || undefined);
     const traceHash = await digest(JSON.stringify({ displayName, actions }));
     if (run.completed_at) {
       if (run.trace_hash !== traceHash) throw new ApiError(409, 'このゲームは登録済みです');
@@ -336,20 +322,25 @@ async function route(request: Request, env: Env) {
     if (replay.state.nowSec > ((Date.now() - run.started_at + 10000) / 1000) * 10)
       throw new ApiError(400, 'ゲーム時間が一致しません');
     const r = { ...replay.result, conditions: summarizeConditions(replay.state, 'saved') };
-    await env.DB.prepare(
-      'INSERT INTO participants(id,display_name,created_at) VALUES(?,?,?) ON CONFLICT(display_name) DO NOTHING'
+    const previous = await env.DB.prepare(
+      'SELECT participant_id FROM runs WHERE player_id=? AND completed_at IS NOT NULL AND participant_id IS NOT NULL ORDER BY completed_at DESC,id DESC LIMIT 1'
     )
-      .bind(crypto.randomUUID(), displayName, Date.now())
-      .run();
-    const participant = await env.DB.prepare('SELECT id FROM participants WHERE display_name=?')
-      .bind(displayName)
-      .first<{ id: string }>();
-    if (!participant) throw new ApiError(500, '表示名を保存できませんでした');
+      .bind(player.id)
+      .first<{ participant_id: string }>();
+    const participantId = previous?.participant_id ?? player.id;
+    if (!previous) {
+      // The legacy schema requires a unique nonempty value. A device key exceeds the legacy name limit.
+      await env.DB.prepare(
+        'INSERT INTO participants(id,display_name,created_at) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING'
+      )
+        .bind(participantId, `device:${player.id}`, Date.now())
+        .run();
+    }
     await env.DB.prepare(
       'UPDATE runs SET participant_id=?,completed_at=?,score=?,business_score=?,revenue=?,done=?,total=?,quality=?,elapsed_sec=?,passed=?,result_json=?,trace_hash=? WHERE id=? AND player_id=? AND completed_at IS NULL'
     )
       .bind(
-        participant.id,
+        participantId,
         Date.now(),
         r.score,
         r.business.score,
