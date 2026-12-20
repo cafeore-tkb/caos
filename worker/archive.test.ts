@@ -104,6 +104,10 @@ test('old records remain visible, with separate ranks and cohorts across scoring
     assert.equal(previousVersion.attempts, 3);
     const filtered = await f.get('/rankings?mode=full&rulesVersion=2026-10-v3&metric=business');
     assert.equal(filtered.body.players.length, 2);
+    const token = 'a'.repeat(64);
+    f.db
+      .prepare('INSERT INTO sessions VALUES (?,?,?)')
+      .run(createHash('sha256').update(token).digest('hex'), 'owner', Date.now() + 60000);
     const profile = await f.get<{
       stats: {
         mode: string;
@@ -114,10 +118,20 @@ test('old records remain visible, with separate ranks and cohorts across scoring
         bestBusinessRulesVersion: string;
         assessment: GradeAssessment;
       }[];
-    }>('/profile?name=Old%20Master');
+    }>('/me', token);
+    assert.equal(profile.status, 200);
+    const oldProfile = await f.get('/profile?name=Old%20Master');
+    assert.equal(oldProfile.status, 410);
+    assert.ok(!JSON.stringify(oldProfile.body).includes('Old Master'));
+    const named = await f.get('/rankings?mode=full&rulesVersion=all&name=Old%20Master');
+    assert.equal(named.status, 200);
+    assert.deepEqual(named.body, all.body);
+    assert.ok(!JSON.stringify(named.body).includes('Master"'));
+    assert.equal(previous[0].display_name, current[0].display_name);
+    assert.notEqual(previous[0].display_name, previous[1].display_name);
     const full = profile.body.stats.find((s: { mode: string }) => s.mode === 'full');
     assert.ok(full);
-    assert.equal(full.attempts, 3);
+    assert.equal(full.attempts, 4);
     assert.equal(full.best, 95);
     assert.equal(full.business_best, 2000);
     assert.equal(full.bestRulesVersion, '2026-10-v3');
@@ -162,6 +176,8 @@ test('public result uses the selected best run, preserves old scores and hides p
     const old = await f.get<RunSummary>(`/results/${id}`);
     assert.equal(old.status, 200);
     assert.equal(old.body.score, 95);
+    assert.equal(old.body.displayName, ranking.body.players[0].display_name);
+    assert.ok(!JSON.stringify(old.body).includes('Old Master'));
     assert.equal(old.body.conditions, null);
     assert.deepEqual(old.body.categories, []);
     const currentId = '32345678-1234-1234-1234-123456789012';

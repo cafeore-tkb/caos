@@ -7,8 +7,8 @@ import {
   type DeviceSession,
   type Rank,
   type Ranking,
+  RankingError,
   rankingApi,
-  readDisplayName,
   readPending,
   syncRuns,
 } from './rankingClient';
@@ -28,7 +28,7 @@ export function RankingView({
   const [offset, setOffset] = useState(0);
   const [version, setVersion] = useState('all');
   const [metric, setMetric] = useState<'master' | 'business'>('master');
-  const [lastName] = useState(readDisplayName);
+  const [ownParticipants, setOwnParticipants] = useState<string[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -53,22 +53,26 @@ export function RankingView({
     try {
       const [r, profile] = await Promise.all([
         rankingApi<Ranking>(
-          `/rankings?mode=${mode}&metric=${metric}&offset=${offset}${version === 'auto' ? '' : `&rulesVersion=${encodeURIComponent(version)}`}${lastName ? `&name=${encodeURIComponent(lastName)}` : ''}`,
+          `/rankings?mode=${mode}&metric=${metric}&offset=${offset}${version === 'auto' ? '' : `&rulesVersion=${encodeURIComponent(version)}`}`,
           null
         ),
-        lastName
-          ? rankingApi<{ stats: typeof stats }>(`/profile?name=${encodeURIComponent(lastName)}`, null)
-          : Promise.resolve({ stats: [] }),
+        session
+          ? rankingApi<{ stats: typeof stats; participantIds: string[] }>('/me', session).catch((error) => {
+              if (error instanceof RankingError && error.status === 401) return { stats: [], participantIds: [] };
+              throw error;
+            })
+          : Promise.resolve({ stats: [], participantIds: [] }),
       ]);
       if (current !== requestId.current) return;
       setRanking(r);
       setStats(profile.stats);
+      setOwnParticipants(profile.participantIds);
     } catch (cause) {
       if (current === requestId.current) setError((cause as Error).message);
     } finally {
       if (current === requestId.current) setLoading(false);
     }
-  }, [mode, metric, offset, lastName, version]);
+  }, [mode, metric, offset, session, version]);
   useEffect(() => {
     void refresh();
     const timer = window.setInterval(() => {
@@ -89,7 +93,7 @@ export function RankingView({
           <h1>みんなのランキング</h1>
         </header>
         <div className="ranking-account">
-          <span>{lastName ? `前回の表示名：${lastName}` : '表示名だけで参加できます。'}</span>
+          <span>ランキングの表示名は自動で付きます。</span>
           <ScoreRules />
         </div>
         <div className="training-history-filters" role="group" aria-label="ランキングの種類">
@@ -183,7 +187,7 @@ export function RankingView({
               <thead>
                 <tr>
                   <th>順位</th>
-                  <th>名前</th>
+                  <th>プレイヤー</th>
                   <th>マスター</th>
                   <th>営業</th>
                   <th>{mode === 'full' ? '完了見込' : '完了'}</th>
@@ -205,7 +209,7 @@ export function RankingView({
                       )}
                     <tr
                       className="ranking-result-row"
-                      data-self={row.display_name === lastName}
+                      data-self={ownParticipants.includes(row.player_id)}
                       onClick={() => setSelected(row)}
                     >
                       <td>{row.rank}</td>
@@ -217,6 +221,7 @@ export function RankingView({
                           onClick={() => setSelected(row)}
                         >
                           {row.display_name}
+                          {ownParticipants.includes(row.player_id) ? '（あなた）' : ''}
                         </button>
                       </td>
                       <td>
@@ -294,7 +299,7 @@ export function RankingView({
         )}
         {selected && <RankingResult row={selected} mode={mode} onClose={() => setSelected(null)} />}
         <footer className="training-actionbar">
-          <p>同じ表示名の自己ベスト。30秒ごとに更新。</p>
+          <p>プレイヤーごとの自己ベスト。30秒ごとに更新。</p>
           <button type="button" className="training-primary" onClick={onGame}>
             ゲームに挑戦
           </button>

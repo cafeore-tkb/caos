@@ -36,7 +36,7 @@ export const MODES = {
     target: '店舗運営',
   },
   butchi: {
-    label: 'ぶっちー',
+    label: '初日・午前営業',
     durationSec: 1800,
     count: 37,
     defaultSpeed: 4,
@@ -45,7 +45,7 @@ export const MODES = {
     target: '初日の開店１時間後',
   },
   shawn: {
-    label: 'しょーん',
+    label: '2日目・閉店前',
     durationSec: 1800,
     count: 42,
     defaultSpeed: 4,

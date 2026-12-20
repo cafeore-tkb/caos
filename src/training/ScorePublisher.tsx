@@ -1,10 +1,8 @@
 export type PublicationStatus = { status: 'sending' | 'sent' | 'failed'; error?: string };
 export function ScorePublisher({
-  name,
   publication,
   onRetry,
 }: {
-  name: string;
   publication?: PublicationStatus | null;
   onRetry: () => Promise<void>;
 }) {
@@ -12,10 +10,10 @@ export function ScorePublisher({
     <section className="training-score-publisher" aria-label="ランキングへの自動掲載" role="status">
       <strong className={publication?.status === 'sent' ? 'training-publish-done' : ''}>
         {publication?.status === 'sent'
-          ? `${name}のスコアをランキングに載せました。`
+          ? 'スコアをランキングに載せました。'
           : publication?.status === 'failed'
-            ? `${name}のスコアを送れませんでした。`
-            : `${name}のスコアを自動掲載中…`}
+            ? 'スコアを送れませんでした。'
+            : 'スコアを自動掲載中…'}
       </strong>
       {publication?.status === 'failed' && (
         <>

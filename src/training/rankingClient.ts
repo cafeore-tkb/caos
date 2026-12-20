@@ -32,7 +32,6 @@ export interface Rank {
 }
 export interface Ranking {
   players: Rank[];
-  viewerId: string;
   totalPlayers: number;
   offset: number;
   rulesVersion: string;
@@ -42,7 +41,6 @@ export interface Ranking {
 }
 const AUTH_KEY = 'caos-ranking-login-v1';
 const PENDING_KEY = 'caos-ranking-pending-v2';
-const NAME_KEY = 'caos-ranking-display-name-v1';
 export function readSession(): DeviceSession | null {
   try {
     const v = JSON.parse(localStorage.getItem(AUTH_KEY) ?? 'null');
@@ -85,20 +83,6 @@ export async function rankingApi<T>(path: string, session: DeviceSession | null,
   if (!response.ok) throw new RankingError(body.error ?? '通信に失敗しました', response.status);
   return body;
 }
-export function readDisplayName(): string {
-  try {
-    return localStorage.getItem(NAME_KEY)?.trim().slice(0, 30) ?? '';
-  } catch {
-    return '';
-  }
-}
-export function storeDisplayName(name: string) {
-  try {
-    localStorage.setItem(NAME_KEY, name);
-  } catch {
-    /* The submitted score still exists on the server. */
-  }
-}
 export async function beginRun(mode: GameMode, existing: DeviceSession | null) {
   let session = existing ?? readSession();
   if (!session) session = await rankingApi<DeviceSession>('/session', null, {});
@@ -119,46 +103,43 @@ export async function beginRun(mode: GameMode, existing: DeviceSession | null) {
     throw new RankingError('採点ルールが更新されました。画面を再読み込みしてください。');
   return { run, session };
 }
-export async function beginNamedRun(mode: GameMode, existing: DeviceSession | null, name: string) {
-  const displayName = name.trim();
-  if (!displayName || displayName.length > 30) throw new RankingError('プレイヤー名を1〜30文字で入力してください');
-  const game = await beginRun(mode, existing);
-  storeDisplayName(displayName);
-  return { ...game, displayName };
-}
-
 interface Pending {
   runId: string;
   playerId: string;
   actions: GameAction[];
-  displayName: string;
+  displayName?: string;
 }
 export function readPending(): Pending[] {
   try {
     const a = JSON.parse(localStorage.getItem(PENDING_KEY) ?? '[]');
     return Array.isArray(a)
       ? a.filter(
-          (p) => p && typeof p.runId === 'string' && typeof p.displayName === 'string' && Array.isArray(p.actions)
+          (p) =>
+            p &&
+            typeof p.runId === 'string' &&
+            typeof p.playerId === 'string' &&
+            (p.displayName === undefined || typeof p.displayName === 'string') &&
+            Array.isArray(p.actions)
         )
       : [];
   } catch {
     return [];
   }
 }
-export function queueRun(session: DeviceSession, runId: string, actions: GameAction[], displayName: string) {
+export function queueRun(session: DeviceSession, runId: string, actions: GameAction[]) {
   const pending = readPending().filter((p) => p.runId !== runId);
   localStorage.setItem(
     PENDING_KEY,
-    JSON.stringify([...pending, { runId, playerId: session.player.id, actions, displayName }].slice(-20))
+    JSON.stringify([...pending, { runId, playerId: session.player.id, actions }].slice(-20))
   );
 }
-export async function publishRun(session: DeviceSession, runId: string, actions: GameAction[], displayName: string) {
+export async function publishRun(session: DeviceSession, runId: string, actions: GameAction[]) {
   try {
-    queueRun(session, runId, actions, displayName);
+    queueRun(session, runId, actions);
   } catch {
     /* Online publishing also works when browser storage is unavailable. */
   }
-  const response = await rankingApi(`/runs/${runId}/submit`, session, { actions, displayName });
+  const response = await rankingApi(`/runs/${runId}/submit`, session, { actions });
   try {
     localStorage.setItem(PENDING_KEY, JSON.stringify(readPending().filter((p) => p.runId !== runId)));
   } catch {

@@ -19,7 +19,7 @@ for (let attempt = 1; attempt <= 40; attempt++) {
     const release = await response.json();
     const matches =
       target === 'api'
-        ? release.rulesVersion === SCORING_VERSION
+        ? release.rulesVersion === SCORING_VERSION && release.rankingPrivacy === 'generated-alias-v1'
         : release.sourceRevision === revision && release.scoringVersion === SCORING_VERSION;
     if (matches) {
       console.log(`${target}: release verified (${revision}, ${SCORING_VERSION})`);
